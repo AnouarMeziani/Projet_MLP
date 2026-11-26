@@ -1,0 +1,78 @@
+4.5459,8.1674,-2.4586,-1.4621,0
+Variance,Skewness,Curtosis,Entropy,Class(our answer)
+csv values seperated by commas
+Each row represents one banknote. Each column contains information measured from an image of that banknote. 0 authentic
+
+We're building an Artificial Neural Network, specifically a Multi-Layer Perceptron (MLP).
+
+Its job is simple:
+Give it the four numerical measurements of a banknote, and it should predict whether that banknote is authentic or counterfeit.
+
+How will the network learn?
+This is the most important idea in the entire project.
+
+We already have 1,372 banknotes whose correct answers are known.
+
+So we can train the network using examples:
+1. Give it the four measurements of a banknote.
+2. It makes a prediction.
+3. Compare its prediction with the actual class in the dataset.
+4. Calculate how wrong it was.
+5. Adjust the network's internal weights to reduce the error.
+6. Repeat this process many times.
+1.
+This is called supervised learning: we teach the network using examples that already have their correct answers.
+
+X = input features (the four measurements).
+y = target (the correct answer). 
+we need to separate them
+
+W1	(4, 8)	4 inputs connected to 8 hidden neurons
+b1	(1, 8)	8 biases for hidden neurons
+W2	(8, 1)	8 hidden neurons connected to 1 output
+b2	(1, 1)	1 bias for output neuron
+
+why random weights?
+
+Les poids sont initialisés aléatoirement pour permettre aux neurones d'apprendre des caractéristiques différentes et éviter une symétrie entre eux. Les biais peuvent être initialisés à zéro, car les poids aléatoires suffisent à différencier les neurones. Les poids et les biais seront ensuite ajustés pendant l'entraînement.
+
+
+
+
+Backpropagation order
+1. Output: dZ2
+   
+   Calculate the difference between predictions and real answers.
+2. Output: dW2 and db2
+   
+   Calculate the gradients for the output layer's weights and bias.
+3. Move backwards: dZ1
+   
+   Pass the error information back to the hidden layer.
+4. Hidden: dW1 and db1
+   
+   Calculate the gradients for the hidden layer's weights and biases.
+
+Variable	What it calculates	Shape
+dZ2	Output error signals	(1097, 1)
+dW2	Output weight gradients	(8, 1)
+db2	Output bias gradient	(1, 1)
+dZ1	Hidden error signals	(1097, 8)
+dW1	Hidden weight gradients	(4, 8)
+db1	Hidden bias gradients	(1, 8)
+
+Our accuracy gives us one number, for example 95%. But that number doesn't tell us what kind of mistakes the network makes.
+
+
+for part 5
+The confusion matrix lets us see exactly how many:
+- Authentic banknotes were correctly identified.
+- Counterfeit banknotes were correctly identified.
+- Authentic banknotes were incorrectly classified as counterfeit.
+- Counterfeit banknotes were incorrectly classified as authentic.
+
+for part 6
+We want a graph that clearly shows:
+- How many authentic banknotes were correctly classified.
+- How many counterfeit banknotes were correctly classified.
+- Where the model made mistakes.
