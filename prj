@@ -1,14 +1,28 @@
+# Notes — Projet MLP (billets de banque)
+
+## 0. The data
+
+```
 4.5459,8.1674,-2.4586,-1.4621,0
 Variance,Skewness,Curtosis,Entropy,Class(our answer)
-csv values seperated by commas
-Each row represents one banknote. Each column contains information measured from an image of that banknote. 0 authentic
+```
+
+- csv values separated by commas
+- Each row represents one banknote. Each column contains information measured from an image of that banknote.
+- Class: **0 = authentic**, **1 = counterfeit**
+- 1,372 banknotes: 762 authentic (55.5%) / 610 counterfeit (44.5%)
+- 4 numerical columns (features) + 1 class column. No missing values. (24 duplicated rows, we keep them.)
+- `header=None` because the file has no column names, otherwise the first banknote would be taken as the header.
 
 We're building an Artificial Neural Network, specifically a Multi-Layer Perceptron (MLP).
 
 Its job is simple:
 Give it the four numerical measurements of a banknote, and it should predict whether that banknote is authentic or counterfeit.
 
-How will the network learn?
+---
+
+## 1. How will the network learn?
+
 This is the most important idea in the entire project.
 
 We already have 1,372 banknotes whose correct answers are known.
@@ -20,59 +34,312 @@ So we can train the network using examples:
 4. Calculate how wrong it was.
 5. Adjust the network's internal weights to reduce the error.
 6. Repeat this process many times.
-1.
-This is called supervised learning: we teach the network using examples that already have their correct answers.
+
+This is called **supervised learning**: we teach the network using examples that already have their correct answers.
+
+**Part 1 questions**
+- *Why supervised classification?* Every banknote has a known label (authentic / counterfeit), and the output is a category (0 or 1).
+- *Why are the 4 variables "explicatives"?* They are measured from the image **before** we know the answer, so they are the inputs. The class is the variable to predict (target).
+- *Why study the class distribution?* To check the dataset is balanced. If one class was tiny, a model that always predicts the big class would have a high accuracy and still be useless. Here 55.5% / 44.5%, so a model that always says "authentic" would get 55.5%: that is the **baseline** to beat.
+
+**Graph of Part 1:** histograms of the 4 variables. Variance and skewness separate the two classes quite well, curtosis and entropy overlap a lot, so no single variable is enough → we need the network to combine the four.
+
+---
+
+## 2. Part 2 — Preprocessing
 
 X = input features (the four measurements).
-y = target (the correct answer). 
+y = target (the correct answer).
 we need to separate them
 
-W1	(4, 8)	4 inputs connected to 8 hidden neurons
-b1	(1, 8)	8 biases for hidden neurons
-W2	(8, 1)	8 hidden neurons connected to 1 output
-b2	(1, 1)	1 bias for output neuron
+| Variable | What it is | Shape |
+|---|---|---|
+| X | 4 measurements of the 1,372 banknotes | (1372, 4) |
+| y | the class (0 or 1) | (1372,) |
 
-why random weights?
+**Split 80% / 20%** (`train_test_split`, `test_size=0.2`, `random_state=24`):
+
+| Set | Used for | Shape of X | Authentic / counterfeit |
+|---|---|---|---|
+| train | the network learns (weights are adjusted) | (1097, 4) | 613 / 484 |
+| test | never used for learning, only to check on banknotes it has never seen | (275, 4) | 149 / 126 |
+
+- `random_state` fixes the shuffle, so we get the same split every time.
+
+**Normalisation vs Standardisation**
+- Normalisation: forces values into a fixed range, usually 0 to 1.
+- Standardisation (`StandardScaler`): centres values around 0, measured in standard deviations. z = (x − mean) / std, computed **for each column**.
+
+**why standardise?**
+
+Les quatre variables n'ont pas la même échelle (écarts-types d'environ 2 à 6). Une variable avec de grandes valeurs peut dominer les calculs, et la descente de gradient avance mal. Après standardisation, toutes les variables sont comparables, ce qui rend l'entraînement plus rapide et plus stable.
+
+**why `fit_transform` on train but only `transform` on test?**
+
+Le scaler calcule la moyenne et l'écart-type uniquement sur les données d'entraînement (`fit`), puis applique ces mêmes valeurs au test (`transform`). Utiliser les statistiques du test serait une fuite de données (data leakage) : le modèle « verrait » le test, et l'évaluation serait trop optimiste. En vrai, on ne connaît pas les billets futurs.
+
+**Check:** after the scaling, the train has mean 0 and std 1 for each column. The test does not have exactly 0 and 1 (and that is normal, it uses the train statistics).
+
+**Difference train / test:** train = to learn, test = to evaluate on unseen data (generalisation).
+
+---
+
+## 3. Part 3 — Architecture 4 → 8 → 1
+
+- 4 inputs → 8 neurons in the hidden layer → 1 output neuron
+- Binary classification problem → one output neuron to produce a probability between 0 and 1
+- ReLU in the hidden layer, sigmoid in the output layer to interpret the output as the probability of class 1 (counterfeit)
+
+| Parameter | Shape | Meaning | Count |
+|---|---|---|---|
+| W1 | (4, 8) | 4 inputs connected to 8 hidden neurons | 32 |
+| b1 | (1, 8) | 8 biases for hidden neurons | 8 |
+| W2 | (8, 1) | 8 hidden neurons connected to 1 output | 8 |
+| b2 | (1, 1) | 1 bias for output neuron | 1 |
+
+**Total = 49** → 40 weights (32 + 8) and 9 biases (8 + 1).
+
+**Role of each layer**
+- Input layer: receives the 4 standardised measurements, no calculation.
+- Hidden layer: 8 neurons, each makes a weighted sum of the 4 inputs and applies ReLU. It builds new features and lets the network learn non-linear patterns.
+- Output layer: combines the 8 hidden values into one number, and the sigmoid turns it into a probability.
+
+**Activation functions**
+- ReLU(z) = max(0, z) → negative values become 0, positive values stay the same.
+- Sigmoid σ(z) = 1 / (1 + e^(−z)) → squeezes any number between 0 and 1.
+
+**why sigmoid at the output?**
+
+La sigmoïde donne un nombre entre 0 et 1, qu'on interprète comme la probabilité que le billet soit contrefait. C'est la sortie naturelle d'un problème de classification binaire, et elle se combine très bien avec la Binary Cross-Entropy (le gradient de sortie devient simplement A2 − y).
+
+**why random weights?**
 
 Les poids sont initialisés aléatoirement pour permettre aux neurones d'apprendre des caractéristiques différentes et éviter une symétrie entre eux. Les biais peuvent être initialisés à zéro, car les poids aléatoires suffisent à différencier les neurones. Les poids et les biais seront ensuite ajustés pendant l'entraînement.
 
+- `np.random.randn` = random numbers from a normal law (mean 0, std 1)
+- `np.random.seed(42)` = same random numbers at each run → same results at each run (without the seed, the accuracy changed at every run).
 
+**Reshape of y_train**
+y_train shape is (1097,) while A2 will be (1097, 1), so we reshape y_train to (1097, 1). Otherwise the subtraction `A2 - y_train` would broadcast into a (1097, 1097) matrix and give wrong results without any error.
 
+---
+
+## 4. Part 4 — Forward propagation (one epoch, all 1097 banknotes at once)
+
+| Variable | What it calculates | Formula | Shape |
+|---|---|---|---|
+| Z1 | Hidden weighted sums | X·W1 + b1 | (1097, 8) |
+| A1 | Hidden outputs (after ReLU) | max(0, Z1) | (1097, 8) |
+| Z2 | Output weighted sum | A1·W2 + b2 | (1097, 1) |
+| A2 | Predicted probability of "counterfeit" | σ(Z2) | (1097, 1) |
+
+- In the PDF: Z1 = XW1 + b1, H = ReLU(Z1), Z2 = HW2 + b2, Ŷ = σ(Z2). In the code H is called A1 and Ŷ is called A2.
+- Before training (seed 42) the first predictions are almost random and often very wrong, for example the first 5 train banknotes give about 0.00, 0.22, 0.00, 0.004, 0.006 when the real classes are 0, 0, 1, 1, 0.
+- After training they become about 0.008, 0.074, 0.992, 0.936, 0.012 → close to the real classes.
+
+---
+
+## 5. Part 5 — Cost function (Binary Cross-Entropy)
+
+J = −(1/m) · Σ [ y·log(ŷ) + (1 − y)·log(1 − ŷ) ]
+
+- m = number of training examples (1097)
+- If the real class is 1: the loss is −log(ŷ) → small if ŷ is close to 1, huge if ŷ is close to 0.
+- If the real class is 0: the loss is −log(1 − ŷ) → small if ŷ is close to 0, huge if ŷ is close to 1.
+- The network is punished more when it is **sure and wrong**.
+- `np.clip(A2, 1e-15, 1 − 1e-15)` → avoids log(0) = −infinity.
+- The loss is saved at each epoch in `loss_history`, to draw the cost curve (Part 5 of the PDF: "étudier l'évolution de cette erreur").
+- Reference: a model that always answers 0.5 has a loss of ln 2 ≈ 0.693. Ours starts higher (≈ 1.52) because the random weights are big and the sigmoid saturates.
+
+---
+
+## 6. Part 6 — Backpropagation and gradient descent
 
 Backpropagation order
 1. Output: dZ2
-   
+
    Calculate the difference between predictions and real answers.
 2. Output: dW2 and db2
-   
+
    Calculate the gradients for the output layer's weights and bias.
 3. Move backwards: dZ1
-   
+
    Pass the error information back to the hidden layer.
 4. Hidden: dW1 and db1
-   
+
    Calculate the gradients for the hidden layer's weights and biases.
 
-Variable	What it calculates	Shape
-dZ2	Output error signals	(1097, 1)
-dW2	Output weight gradients	(8, 1)
-db2	Output bias gradient	(1, 1)
-dZ1	Hidden error signals	(1097, 8)
-dW1	Hidden weight gradients	(4, 8)
-db1	Hidden bias gradients	(1, 8)
+| Variable | What it calculates | Formula | Shape |
+|---|---|---|---|
+| dZ2 | Output error signals | A2 − y | (1097, 1) |
+| dW2 | Output weight gradients | A1ᵀ · dZ2 / m | (8, 1) |
+| db2 | Output bias gradient | mean of dZ2 | (1, 1) |
+| dZ1 | Hidden error signals | (dZ2 · W2ᵀ) × (Z1 > 0) | (1097, 8) |
+| dW1 | Hidden weight gradients | Xᵀ · dZ1 / m | (4, 8) |
+| db1 | Hidden bias gradients | mean of dZ1 | (1, 8) |
+
+- A gradient measures the effect of changing a weight on the loss: positive → increasing the weight increases the loss (locally); negative → increasing the weight decreases the loss.
+- dW2 has 8 values (8 weights), db2 has 1 value (1 bias), dW1 has 32, db1 has 8.
+- `(Z1 > 0)` is the derivative of ReLU: 1 if z > 0, 0 otherwise (a neuron that was "off" gets no error).
+- dZ2 = A2 − y is simple because the derivative of the sigmoid cancels with the one of the BCE.
+- Dividing by m = taking the **average** gradient over all banknotes.
+
+**Gradient descent (update)**
+
+W ← W − η · dW   (same for b1, b2, W2, W1)
+
+- η = learning rate = size of the step. Too small → learns slowly. Too big → can jump over the minimum and oscillate or diverge.
+- One **epoch** = one full pass of the 1097 banknotes (forward + loss + backward + update). We repeat it 1000 times.
+- Each epoch the loss should go down. If not → learning rate too big, or a bug (for example a shape).
+
+**Main model:** η = 0.01, 1000 epochs, seed 42. The cost goes from 1.524 → ≈0.59 (epoch 100) → 0.276 (epoch 500) → 0.164 (end), and it is **still decreasing** at the end → the training is not finished yet.
+
+**Check that the backprop is correct:** gradient checking = compare our gradient to a numerical gradient (change one weight by ±0.00001 and see how the loss changes). Maximum relative error ≈ 1e-8 → the formulas are correct.
+
+---
+
+## 7. Part 7 — Evaluation on the test set
+
+- Take the test banknotes (already standardised with the train statistics), do the forward propagation with the trained weights.
+- Threshold: **p ≥ 0.5 → class 1 (counterfeit), otherwise class 0 (authentic)**.
 
 Our accuracy gives us one number, for example 95%. But that number doesn't tell us what kind of mistakes the network makes.
 
+**for part 5 (confusion matrix)**
 
-for part 5
 The confusion matrix lets us see exactly how many:
 - Authentic banknotes were correctly identified.
 - Counterfeit banknotes were correctly identified.
 - Authentic banknotes were incorrectly classified as counterfeit.
 - Counterfeit banknotes were incorrectly classified as authentic.
 
-for part 6
+Rows = real class, columns = predicted class (class 1 = counterfeit = "positive"):
+
+| | predicted 0 (authentic) | predicted 1 (counterfeit) |
+|---|---|---|
+| **real 0 (authentic)** | TN = correct | FP = authentic called counterfeit |
+| **real 1 (counterfeit)** | FN = counterfeit called authentic | TP = correct |
+
+**for part 6 (graph of the confusion matrix)**
+
 We want a graph that clearly shows:
 - How many authentic banknotes were correctly classified.
 - How many counterfeit banknotes were correctly classified.
 - Where the model made mistakes.
+
+→ `ConfusionMatrixDisplay` (the diagonal = good predictions, the rest = mistakes).
+
+**Metrics**
+
+| Metric | Formula | Question it answers |
+|---|---|---|
+| Accuracy | (TP + TN) / total | How many predictions are right overall? |
+| Precision | TP / (TP + FP) | When the model says "counterfeit", how often is it right? |
+| Recall | TP / (TP + FN) | Among all the counterfeit banknotes, how many did we catch? |
+| F1-score | 2 · P · R / (P + R) | One number balancing precision and recall |
+
+**Our main model (η = 0.01):** confusion matrix [[144, 5], [2, 124]]
+- 144 authentic OK, 5 authentic called counterfeit (FP), 2 counterfeit called authentic (FN), 124 counterfeit OK.
+- Accuracy = 268/275 = **97.45%**, Precision = 124/129 = **96.12%**, Recall = 124/126 = **98.41%**, F1 = **97.25%**.
+- Wrong predictions: 7 / 275 = 2.55%.
+
+**why accuracy is not enough**
+
+L'accuracy ne dit pas quel type d'erreur est commis. Avec des classes déséquilibrées, un modèle qui répond toujours la classe majoritaire a une bonne accuracy sans rien avoir appris. Et les deux erreurs n'ont pas le même coût : accepter un faux billet (FN) est plus grave que refuser un vrai billet (FP). La précision et le rappel rendent ces deux erreurs visibles.
+
+**Warning:** the test set is small (275). One banknote = 0.36%. A difference of 1 or 2 banknotes between two models is not significant.
+
+---
+
+## 8. Part 8 — Experiments (the 5 configurations)
+
+Same code, same seed (42), same split, 1000 epochs. Only the number of hidden neurons and the learning rate change. Experiment 2 is exactly our main model.
+
+| Exp | Hidden neurons | Learning rate | Parameters | Final loss | Acc. train | Acc. test | FP / FN |
+|---|---|---|---|---|---|---|---|
+| 1 | 4 | 0.01 | 25 | 0.2681 | 91.89% | 90.55% | 11 / 15 |
+| 2 | 8 | 0.01 | 49 | 0.1638 | 96.44% | 97.45% | 5 / 2 |
+| 3 | 16 | 0.01 | 97 | 0.0661 | 99.27% | 99.64% | 1 / 0 |
+| 4 | 8 | 0.1 | 49 | 0.0134 | 100% | 100% | 0 / 0 |
+| 5 | 16 | 0.1 | 97 | 0.0109 | 100% | 100% | 0 / 0 |
+
+(Parameters = 4·h + h + h + 1.)
+
+**Which architecture is the best?** Experiments 4 and 5 (100%). Between 8 and 16 neurons at η = 0.1 the accuracy is the same, so we keep **experiment 4** (8 neurons) = the simplest one that reaches 100%.
+
+**Effect of the learning rate:** it is the biggest factor here.
+- η = 0.01: the cost is still going down at epoch 1000 → the network did not finish learning (underfitting because the training is too short).
+- η = 0.1: the cost goes down about 10 times faster (0.0134 vs 0.1638 for 8 neurons).
+- Check: with 8 neurons and η = 0.01, we need about 10,000 epochs to reach the same loss as η = 0.1 at 1000 epochs (0.0134) and also 100%. So 0.01 is not "bad", just slow.
+- We did not test learning rates above 0.1. Too big a learning rate can make the loss oscillate or explode.
+
+**Effect of more neurons:** at η = 0.01, more neurons → lower loss and better accuracy after 1000 epochs (90.55 → 97.45 → 99.64%), but more parameters (25 → 49 → 97). At η = 0.1, 8 or 16 gives the same accuracy. Only one initialisation (seed) per configuration, so small differences (1 banknote) are not significant.
+
+**How to detect overfitting?**
+- The train loss/accuracy keeps improving but the test loss/accuracy stops improving or gets worse.
+- A big gap between train accuracy and test accuracy.
+- In our experiments: **no overfitting**, train and test accuracy are close (for example 96.44% vs 97.45% for experiment 2). The test is even slightly higher in some cases, which happens by chance on a small test set. The η = 0.01 models are rather **underfitted**.
+
+**How to improve generalisation?**
+- More data
+- Regularisation (L2, dropout)
+- Early stopping (with a validation set)
+- A smaller network
+- Cross-validation to choose the hyperparameters
+- Data augmentation
+
+**Graphs to show**
+- Cost curves of the 5 experiments on the same graph (log scale on y makes it readable).
+- The 5 confusion matrices.
+- The bar chart of the accuracies.
+
+---
+
+## 9. Comparison with scikit-learn
+
+```python
+MLPClassifier(hidden_layer_sizes=(8,), activation='relu', solver='adam',
+              max_iter=1000, random_state=42)
+```
+
+- `.fit(X_train, y_train.ravel())` → scikit-learn wants y in 1D (not (1097, 1)), so we use `ravel()`.
+- Same standardised data as our network.
+
+| | Our MLP (η = 0.01) | scikit-learn |
+|---|---|---|
+| Optimiser | gradient descent, all the data at each step | Adam, mini-batches |
+| Iterations | 1000 | 372 (stopped by itself) |
+| Final loss (train) | 0.1638 | 0.0258 |
+| Accuracy (test) | 97.45% (7 errors) | 100% (0 errors) |
+| F1-score | 0.9725 | 1.0000 |
+| Time | about 0.1 – 0.2 s | about 0.4 – 0.8 s (varies at each run) |
+
+**Discussion**
+- scikit-learn is better than our main model (100% vs 97.45% = 7 banknotes out of 275). But it does **not** mean our code is wrong: the gradients are verified, and our experiments 4 and 5 (η = 0.1) also reach 100%.
+- The difference comes from the training: ours uses η = 0.01 and stops at 1000 epochs while the loss is still going down. scikit-learn uses **Adam** (adapts the step) with mini-batches (about 6 updates per epoch, so more than 2000 updates against 1000 for us), and it stops automatically when the loss does not improve enough (that is why 372 iterations).
+- So the comparison is not "same hyperparameters".
+- Time: ours is faster here (simple code, one update per epoch), but with 1097 examples and 49 parameters, everything takes a fraction of a second, so the time comparison is not very meaningful.
+- scikit-learn is better for real projects: robust, other optimisers, regularisation, automatic stopping. Our code is for **understanding** how the network learns.
+
+---
+
+## 10. Limits to mention in the report
+
+- Small test set (275): 1 banknote = 0.36%.
+- One initialisation (seed 42) per experiment: we did not measure the variation due to the random weights.
+- The dataset is easy (the classes are almost separable), so scores close to 100% do not say much about harder problems.
+- 24 duplicated rows in the dataset, and 3 of the 275 test rows have an exact copy in the train set → the test is very slightly optimistic.
+- No separate validation set (the 5 configurations are imposed by the PDF, so we do not select a model on the test).
+- The seed must be fixed for the main model, otherwise the accuracy changes at each run (we saw it vary between about 92% and 98%).
+
+---
+
+## 11. What to hand in (section 6 of the PDF) — checklist
+
+1. [ ] The complete Python code with comments
+2. [ ] The graphs of the cost evolution (main model + the 5 experiments)
+3. [ ] The confusion matrices (main model + the 5 experiments)
+4. [ ] A table comparing the experiments
+5. [ ] A report: approach, results, interpretations
+6. [ ] A 10-minute presentation in Beamer
+- Work in pairs (binôme).
